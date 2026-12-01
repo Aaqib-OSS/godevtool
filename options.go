@@ -10,12 +10,13 @@ import (
 type Option func(*options)
 
 type options struct {
-	output     io.Writer
-	logLevel   log.Level
-	colorize   *bool // nil = auto-detect
-	timeFormat string
-	appName    string
-	maxDepth   int
+	output        io.Writer
+	logLevel      log.Level
+	colorize      *bool // nil = auto-detect
+	timeFormat    string
+	appName       string
+	maxDepth      int
+	redactHeaders []string
 }
 
 func defaultOptions() options {
@@ -65,4 +66,9 @@ func WithAppName(name string) Option {
 // WithMaxDepth sets the maximum recursion depth for Inspect.
 func WithMaxDepth(depth int) Option {
 	return func(o *options) { o.maxDepth = depth }
+}
+
+// WithRedactHeaders adds header names to the HTTP inspector’s default redaction list.
+func WithRedactHeaders(names ...string) Option {
+	return func(o *options) { o.redactHeaders = append(o.redactHeaders, names...) }
 }

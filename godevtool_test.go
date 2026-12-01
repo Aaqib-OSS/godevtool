@@ -2,6 +2,8 @@ package godevtool
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -106,5 +108,15 @@ func TestDisableEnable(t *testing.T) {
 	dt.Log.Info("visible")
 	if !strings.Contains(buf.String(), "visible") {
 		t.Error("re-enabled devtool should produce output")
+	}
+}
+
+func TestCustomRedactionThroughDevTool(t *testing.T) {
+	dt := New(WithRedactHeaders("X-Client-Token"))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Client-Token", "example")
+	dt.Middleware().HandlerFunc(func(http.ResponseWriter, *http.Request) {})(httptest.NewRecorder(), req)
+	if got := dt.Middleware().Requests()[0].RequestHeaders.Get("X-Client-Token"); got != "[REDACTED]" {
+		t.Errorf("captured X-Client-Token = %q", got)
 	}
 }

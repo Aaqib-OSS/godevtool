@@ -143,3 +143,48 @@ func TestHandlerFunc(t *testing.T) {
 		t.Errorf("count = %d, want 1", ins.Count())
 	}
 }
+
+func TestInspectorRedactsCapturedHeaders(t *testing.T) {
+	var callback RequestLog
+	ins := New(WithRedactHeaders("X-My-Secret"), WithOnLog(func(entry RequestLog) {
+		callback = entry
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "X-Auth-Token"} {
+		req.Header.Set(name, "test-value")
+	}
+	// Header maps can also be populated without canonicalizing the key.
+	req.Header["x-MY-secret"] = []string{"first", "second"}
+	req.Header.Set("X-Request-ID", "request-id")
+	response := httptest.NewRecorder()
+	ins.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "test-value" {
+			t.Error("the handler lost the request credential")
+		}
+		w.Header().Add("Set-Cookie", "a=first")
+		w.Header().Add("Set-Cookie", "b=second")
+		w.Header().Set(http.TrailerPrefix+"X-My-Secret", "trailer-value")
+	})(response, req)
+	for _, entry := range []RequestLog{ins.Requests()[0], callback} {
+		for name := range req.Header {
+			if name == "X-Request-Id" {
+				continue
+			}
+			if values := entry.RequestHeaders[name]; len(values) != 1 || values[0] != "[REDACTED]" {
+				t.Errorf("captured %s = %v", name, values)
+			}
+		}
+		if values := entry.ResponseHeaders.Values("Set-Cookie"); len(values) != 1 || values[0] != "[REDACTED]" {
+			t.Errorf("captured Set-Cookie = %v", values)
+		}
+		if got := entry.ResponseHeaders.Get(http.TrailerPrefix + "X-My-Secret"); got != "[REDACTED]" {
+			t.Errorf("captured custom trailer = %q", got)
+		}
+		if entry.RequestHeaders.Get("X-Request-ID") != "request-id" {
+			t.Error("lost non-sensitive header")
+		}
+	}
+	if req.Header.Get("Authorization") != "test-value" || len(response.Header().Values("Set-Cookie")) != 2 {
+		t.Error("capturing headers changed the live request or response")
+	}
+}

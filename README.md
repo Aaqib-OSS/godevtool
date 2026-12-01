@@ -143,6 +143,12 @@ Output:
 
 ### HTTP Middleware
 
+The inspector replaces the values of `Authorization`, `Proxy-Authorization`, `Cookie`,
+`Set-Cookie`, `X-Api-Key` and `X-Auth-Token` with `[REDACTED]` in captured headers.
+Header names are matched case-insensitively. To include application-specific headers,
+pass `godevtool.WithRedactHeaders("X-My-Secret")` to `godevtool.New`, or use
+`middleware.WithRedactHeaders` when constructing an inspector directly.
+
 ```go
 mux := http.NewServeMux()
 mux.HandleFunc("/api/users", handleUsers)

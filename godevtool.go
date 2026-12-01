@@ -117,6 +117,7 @@ func New(opts ...Option) *DevTool {
 
 	// Initialize middleware inspector with logging callback
 	dt.inspector = middleware.New(
+		middleware.WithRedactHeaders(o.redactHeaders...),
 		middleware.WithOnLog(func(rl middleware.RequestLog) {
 			dt.Log.Debug("http request",
 				"method", rl.Method,

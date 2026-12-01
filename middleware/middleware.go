@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,11 +31,12 @@ type RequestLog struct {
 
 // Inspector captures HTTP request/response data.
 type Inspector struct {
-	store   *ringbuf.Buffer[RequestLog]
-	onLog   func(RequestLog)
-	maxBody int
-	mu      sync.Mutex
-	counter uint64
+	store         *ringbuf.Buffer[RequestLog]
+	onLog         func(RequestLog)
+	maxBody       int
+	redactHeaders map[string]struct{}
+	mu            sync.Mutex
+	counter       uint64
 }
 
 // Option configures the Inspector.
@@ -56,11 +59,26 @@ func WithOnLog(fn func(RequestLog)) Option {
 	return func(ins *Inspector) { ins.onLog = fn }
 }
 
+// WithRedactHeaders adds case-insensitive header names to the default redaction
+// list for captured requests and responses.
+func WithRedactHeaders(names ...string) Option {
+	return func(ins *Inspector) {
+		for _, name := range names {
+			ins.redactHeaders[http.CanonicalHeaderKey(name)] = struct{}{}
+		}
+	}
+}
+
 // New creates an Inspector.
 func New(opts ...Option) *Inspector {
 	ins := &Inspector{
 		store:   ringbuf.New[RequestLog](200),
 		maxBody: 4096,
+		redactHeaders: map[string]struct{}{
+			"Authorization": {}, "Proxy-Authorization": {},
+			"Cookie": {}, "Set-Cookie": {},
+			"X-Api-Key": {}, "X-Auth-Token": {},
+		},
 	}
 	for _, o := range opts {
 		o(ins)
@@ -112,8 +130,8 @@ func (ins *Inspector) handle(w http.ResponseWriter, r *http.Request, next http.H
 		Query:           r.URL.RawQuery,
 		StatusCode:      rec.statusCode,
 		Duration:        duration,
-		RequestHeaders:  r.Header.Clone(),
-		ResponseHeaders: rec.Header().Clone(),
+		RequestHeaders:  ins.captureHeaders(r.Header),
+		ResponseHeaders: ins.captureHeaders(rec.Header()),
 		RequestBody:     reqBody,
 		ResponseBody:    rec.body.Bytes(),
 		ClientIP:        r.RemoteAddr,
@@ -125,6 +143,22 @@ func (ins *Inspector) handle(w http.ResponseWriter, r *http.Request, next http.H
 	if ins.onLog != nil {
 		ins.onLog(entry)
 	}
+}
+
+func (ins *Inspector) captureHeaders(src http.Header) http.Header {
+	if src == nil {
+		return nil
+	}
+	headers := make(http.Header, len(src))
+	for name, values := range src {
+		field := strings.TrimPrefix(name, http.TrailerPrefix)
+		if _, sensitive := ins.redactHeaders[http.CanonicalHeaderKey(field)]; sensitive {
+			headers[name] = []string{"[REDACTED]"}
+		} else {
+			headers[name] = slices.Clone(values)
+		}
+	}
+	return headers
 }
 
 // Requests returns all captured request logs.
